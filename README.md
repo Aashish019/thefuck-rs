@@ -42,16 +42,22 @@ cp target/release/thefuck-rs ~/.local/bin/thefuck-rs
 eval "$(~/.local/bin/thefuck-rs --alias)"   # or put this in ~/.bashrc
 ```
 
-## Measured on this machine
+## Benchmarks (WSL2)
 
-| Implementation | Time for `fuck` (cat /etc/shadow -> sudo suggestion) |
+| Implementation | Time for `fuck` (`cat /etc/shadow` → sudo suggestion) |
 |---|---|
-| Python thefuck, before config fix | ~12 s (PATH stat scan of `/mnt/c`) |
-| Python thefuck, with `excluded_search_path_prefixes = ['/mnt']` | ~0.74 s |
+| Python thefuck, default settings | ~12 s (PATH stat scan of `/mnt/c`) |
+| Python thefuck, `excluded_search_path_prefixes = ['/mnt']` | ~0.74 s |
 | thefuck-rs (release) | ~0.017 s |
 
-The Python install also got the `/mnt` exclusion in its settings file so it
-stays usable regardless.
+On WSL, excluding `/mnt` from PATH scanning is recommended for the Python
+version as well.
+
+## Tests
+
+```sh
+cargo test
+```
 
 ## License
 

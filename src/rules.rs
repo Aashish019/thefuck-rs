@@ -764,3 +764,88 @@ impl Rule for NoCommand {
         with_sudo(scripts, had_sudo)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Settings;
+
+    fn test_ctx() -> Context {
+        Context {
+            settings: Settings::default(),
+            executables: Vec::new(),
+            history: Vec::new(),
+            alias: "fuck".to_string(),
+        }
+    }
+
+    fn cmd(script: &str, output: &str) -> Command {
+        Command::new(script.to_string(), output.to_string())
+    }
+
+    #[test]
+    fn replace_argument_handles_start_middle_and_parentheses() {
+        assert_eq!(replace_argument("git push", "push", "push -u"), "git push -u");
+        assert_eq!(
+            replace_argument("docker image lss foo", "lss", "ls"),
+            "docker image ls foo"
+        );
+        assert_eq!(replace_argument("cd foo", "foo", "bar"), "cd bar");
+    }
+
+    #[test]
+    fn sudo_rule() {
+        let rule = Sudo;
+        let ctx = test_ctx();
+        let c = cmd("cat /etc/shadow", "cat: /etc/shadow: Permission denied");
+        assert!(rule.matches(&c, &ctx));
+        assert_eq!(rule.corrections(&c, &ctx), vec!["sudo cat /etc/shadow"]);
+        let already = cmd("sudo apt update", "Permission denied");
+        assert!(!rule.matches(&already, &ctx));
+    }
+
+    #[test]
+    fn cd_parent_and_python_rules() {
+        let ctx = test_ctx();
+        assert!(CdParent.matches(&cmd("cd..", ""), &ctx));
+        let py = cmd("foo.py", "bash: foo.py: command not found");
+        assert!(PythonCommand.matches(&py, &ctx));
+        assert_eq!(PythonCommand.corrections(&py, &ctx), vec!["python foo.py"]);
+    }
+
+    #[test]
+    fn no_command_rule() {
+        let rule = NoCommand;
+        let mut ctx = test_ctx();
+        ctx.executables = vec!["zqxjkv_thefuck_tes".to_string()];
+        let c = cmd(
+            "zqxjkv_thefuck_test status",
+            "bash: zqxjkv_thefuck_test: command not found",
+        );
+        assert!(rule.matches(&c, &ctx));
+        assert_eq!(
+            rule.corrections(&c, &ctx),
+            vec!["zqxjkv_thefuck_tes status"]
+        );
+    }
+
+    #[test]
+    fn apt_and_docker_rules_match_errors() {
+        let ctx = test_ctx();
+        assert!(AptInvalidOperation.matches(
+            &cmd("apt updatee", "Error: Invalid operation updatee"),
+            &ctx
+        ));
+        assert!(DockerNotCommand.matches(
+            &cmd(
+                "docker pa",
+                "docker: unknown command: docker pa\n\nRun 'docker --help' for more information"
+            ),
+            &ctx
+        ));
+        assert!(DockerNotCommand.matches(
+            &cmd("docker image lss", "docker: unknown command: docker image lss"),
+            &ctx
+        ));
+    }
+}

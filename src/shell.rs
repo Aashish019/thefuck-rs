@@ -186,3 +186,46 @@ pub fn get_alias_name() -> String {
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "fuck".to_string())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn splits_commands_with_quotes_and_operators() {
+        assert_eq!(
+            split_command("git commit -m 'hello world'"),
+            vec!["git", "commit", "-m", "hello world"]
+        );
+        assert_eq!(
+            split_command("cd foo && ls | wc -l"),
+            vec!["cd", "foo", "&&", "ls", "|", "wc", "-l"]
+        );
+        assert_eq!(
+            split_command(r#"echo "a \"b\" c""#),
+            vec!["echo", "a \"b\" c"]
+        );
+    }
+
+    #[test]
+    fn quotes_paths_for_alias_output() {
+        assert_eq!(shell_quote("/usr/bin/thefuck-rs"), "/usr/bin/thefuck-rs");
+        assert_eq!(
+            shell_quote("/home/a b/thefuck-rs"),
+            "'/home/a b/thefuck-rs'"
+        );
+        assert_eq!(
+            shell_quote("/home/a'b/thefuck-rs"),
+            "'/home/a'\\''b/thefuck-rs'"
+        );
+    }
+
+    #[test]
+    fn alias_function_includes_history_only_when_enabled() {
+        let with_history = alias_function("/usr/bin/thefuck-rs", "fuck", true);
+        assert!(with_history.contains("function fuck ()"));
+        assert!(with_history.contains("history -s $TF_CMD;"));
+        let without_history = alias_function("/usr/bin/thefuck-rs", "fuck", false);
+        assert!(!without_history.contains("history -s $TF_CMD;"));
+    }
+}

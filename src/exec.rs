@@ -261,3 +261,46 @@ pub fn get_output(script: &str, expanded: &str, ctx: &Context) -> String {
     ));
     String::from_utf8_lossy(&combined).to_string()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn levenshtein_distances() {
+        assert_eq!(levenshtein("", ""), 0);
+        assert_eq!(levenshtein("abc", ""), 3);
+        assert_eq!(levenshtein("", "abc"), 3);
+        assert_eq!(levenshtein("kitten", "sitting"), 3);
+        assert_eq!(levenshtein("teh", "the"), 1);
+    }
+
+    #[test]
+    fn similarity_values() {
+        assert_eq!(similarity("git", "git"), 1.0);
+        assert!((similarity("git", "gut") - 2.0 / 3.0).abs() < 1e-12);
+        assert_eq!(similarity("a", "ab"), 0.5);
+    }
+
+    #[test]
+    fn close_matches_are_sorted_and_filtered() {
+        let candidates: Vec<String> = ["git", "gti", "grep", "go"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let matches: Vec<&str> = get_close_matches("gti", &candidates, 2, 0.6)
+            .into_iter()
+            .map(|s| s.as_str())
+            .collect();
+        assert_eq!(matches.first().copied(), Some("gti"));
+        assert!(matches.contains(&"git"));
+
+        // Equal similarity scores prefer the candidate with closer length.
+        let tie: Vec<String> = ["ppaa", "ps"].iter().map(|s| s.to_string()).collect();
+        let ordered: Vec<&str> = get_close_matches("pa", &tie, 2, 0.5)
+            .into_iter()
+            .map(|s| s.as_str())
+            .collect();
+        assert_eq!(ordered.first().copied(), Some("ps"));
+    }
+}

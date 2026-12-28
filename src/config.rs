@@ -500,3 +500,62 @@ fn split_top_level_once(s: &str, sep: char) -> Option<(String, String)> {
     }
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_assignments_and_comments() {
+        let (k, v) = parse_assignment("rules = ['sudo', 'no_command'] # only these").unwrap();
+        assert_eq!(k, "rules");
+        assert_eq!(v, "['sudo', 'no_command']");
+        assert!(parse_assignment("not a valid line").is_none());
+        let (_, v2) = parse_assignment("env = {'A': 'x#y'} # trailing").unwrap();
+        assert_eq!(v2, "{'A': 'x#y'}");
+    }
+
+    #[test]
+    fn parses_values() {
+        let v = parse_value("['sudo', 'no_command']");
+        assert_eq!(v.list().unwrap(), vec!["sudo", "no_command"]);
+        let d = parse_value("{'LC_ALL': 'C'}");
+        assert_eq!(
+            d.dict().unwrap(),
+            vec![("LC_ALL".to_string(), "'C'".to_string())]
+        );
+        assert_eq!(parse_value("True").boolean(), Some(true));
+        assert_eq!(parse_value("False").boolean(), Some(false));
+        assert_eq!(parse_value("-3").int(), Some(-3));
+        assert_eq!(parse_value("'a\\nb'").string().as_deref(), Some("a\nb"));
+    }
+
+    #[test]
+    fn applies_settings() {
+        let mut s = Settings::default();
+        s.apply("rules", "['sudo', 'no_command']");
+        assert_eq!(
+            s.rules,
+            Some(vec!["sudo".to_string(), "no_command".to_string()])
+        );
+        s.apply("rules", "['ALL_ENABLED']");
+        assert!(s.rules.is_none());
+
+        s.apply("exclude_rules", "['cd_parent']");
+        assert_eq!(s.exclude_rules, vec!["cd_parent"]);
+        s.apply("wait_command", "-5");
+        assert_eq!(s.wait_command, 0);
+        s.apply("require_confirmation", "False");
+        assert!(!s.require_confirmation);
+        s.apply("num_close_matches", "5");
+        assert_eq!(s.num_close_matches, 5);
+
+        s.apply("env", "{'LC_ALL': 'C', 'GIT_TRACE': '1'}");
+        assert_eq!(s.env.get("LC_ALL").map(String::as_str), Some("C"));
+        assert_eq!(s.env.get("GIT_TRACE").map(String::as_str), Some("1"));
+
+        s.apply("excluded_search_path_prefixes", "['/mnt', '/media']");
+        assert!(!s.include_path("/mnt/c"));
+        assert!(s.include_path("/usr/bin"));
+    }
+}
