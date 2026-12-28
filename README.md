@@ -1,7 +1,81 @@
 # thefuck-rs
 
+[![CI](https://github.com/Aashish019/thefuck-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/Aashish019/thefuck-rs/actions/workflows/ci.yml)
+
 A native Rust reimplementation of [thefuck](https://github.com/nvbn/thefuck)
 (3.32) focused on startup/run speed. No Python runtime is involved.
+
+## Requirements
+
+- Linux or WSL (uses `/dev/tty` and GNU `stty`)
+- bash or zsh
+- Rust stable toolchain (only needed to build from source)
+
+## Install
+
+### From source
+
+```sh
+git clone https://github.com/Aashish019/thefuck-rs.git
+cd thefuck-rs
+cargo build --release
+install -Dm755 target/release/thefuck-rs ~/.local/bin/thefuck-rs
+```
+
+Then add the shell function to your `~/.bashrc` or `~/.zshrc`:
+
+```sh
+eval "$(~/.local/bin/thefuck-rs --alias)"
+```
+
+To use a different trigger name (default is `fuck`), pass it to `--alias`:
+
+```sh
+eval "$(~/.local/bin/thefuck-rs --alias oops)"
+```
+
+Prebuilt Linux x86_64 binaries are attached to tagged releases on the
+[Releases](https://github.com/Aashish019/thefuck-rs/releases) page.
+
+## Usage
+
+After a failed command, run `fuck` to re-run it, capture its output, and get a
+corrected command:
+
+```text
+$ gti status
+bash: gti: command not found
+$ fuck
+git status
+```
+
+Useful options:
+
+- `-y`, `--yes` — run the suggested command without confirmation
+- `-d`, `--debug` — print debug information
+- `-r`, `--repeat` — keep suggesting if the corrected command fails
+- `--force-command <COMMAND>` — correct an explicit command instead of history
+- `-v`, `--version` / `-h`, `--help`
+
+## Configuration
+
+Reads the same `~/.config/thefuck/settings.py` as upstream (a common subset of
+settings) and the same `THEFUCK_*` environment variables. Example:
+
+```python
+# ~/.config/thefuck/settings.py
+rules = ['sudo', 'no_command', 'apt_invalid_operation', 'docker_not_command']
+require_confirmation = True
+wait_command = 3
+
+# On WSL, speed up executable lookup by skipping mounted Windows paths
+excluded_search_path_prefixes = ['/mnt']
+```
+
+Supported settings include `rules`, `exclude_rules`, `priority`, `wait_command`,
+`wait_slow_command`, `slow_commands`, `require_confirmation`, `no_colors`,
+`debug`, `history_limit`, `alter_history`, `repeat`, `instant_mode`,
+`num_close_matches`, `env`, and `excluded_search_path_prefixes`.
 
 ## Status
 
@@ -30,17 +104,8 @@ Rules ported so far (10 of 170 in upstream):
 - `apt_invalid_operation`
 - `docker_not_command`
 
-The rules currently enabled in `~/.config/thefuck/settings.py`
-(`sudo`, `no_command`, `apt_invalid_operation`, `docker_not_command`) are fully covered. Adding a rule is one small
-`impl Rule` block in `src/rules.rs`; see `all_rules()`.
-
-## Build / install
-
-```sh
-cargo build --release
-cp target/release/thefuck-rs ~/.local/bin/thefuck-rs
-eval "$(~/.local/bin/thefuck-rs --alias)"   # or put this in ~/.bashrc
-```
+Adding a rule is one small `impl Rule` block in `src/rules.rs`; see
+`all_rules()`.
 
 ## Benchmarks (WSL2)
 
@@ -63,4 +128,3 @@ cargo test
 
 MIT — see [LICENSE.md](LICENSE.md). Based on
 [thefuck](https://github.com/nvbn/thefuck) by Vladimir Iakovlev (MIT).
-
