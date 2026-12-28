@@ -5,6 +5,8 @@
 A native Rust reimplementation of [thefuck](https://github.com/nvbn/thefuck)
 (3.32) focused on startup/run speed. No Python runtime is involved.
 
+![thefuck-rs demo](docs/demo.gif)
+
 ## Requirements
 
 - Linux or WSL (uses `/dev/tty` and GNU `stty`)
@@ -91,7 +93,7 @@ Implemented:
   `require_confirmation = True`
 - Rule engine with priorities, `rules` / `exclude_rules`, and alias expansion
 
-Rules ported so far (10 of 170 in upstream):
+Rules ported so far (12 of 170 in upstream):
 
 - `sudo`
 - `no_command` (priority 3000)
@@ -103,6 +105,8 @@ Rules ported so far (10 of 170 in upstream):
 - `git_push`
 - `apt_invalid_operation`
 - `docker_not_command`
+- `npm_wrong_command`
+- `pip_unknown_command`
 
 Adding a rule is one small `impl Rule` block in `src/rules.rs`; see
 `all_rules()`.
@@ -120,9 +124,22 @@ version as well.
 
 ## Tests
 
+Unit tests:
+
 ```sh
 cargo test
 ```
+
+End-to-end integration tests (CLI, shell alias, history, config, timeouts,
+interactive selector, and rules):
+
+```sh
+cargo build --release
+./tests/integration.sh
+```
+
+CI runs `cargo fmt --check`, `cargo clippy -D warnings`, unit tests, and the
+integration suite on every push and pull request.
 
 ## License
 

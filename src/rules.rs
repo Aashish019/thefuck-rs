@@ -59,6 +59,8 @@ pub fn all_rules() -> Vec<Box<dyn Rule>> {
         Box::new(GitPush),
         Box::new(AptInvalidOperation),
         Box::new(DockerNotCommand),
+        Box::new(NpmWrongCommand),
+        Box::new(PipUnknownCommand),
         Box::new(NoCommand),
     ]
 }
@@ -143,24 +145,18 @@ fn replace_argument(script: &str, from: &str, to: &str) -> String {
     script.to_string()
 }
 
-fn without_sudo<'a>(cmd: &'a Command) -> (Command, bool) {
+fn without_sudo(cmd: &Command) -> (Command, bool) {
     if let Some(rest) = cmd.script.strip_prefix("sudo ") {
         let c = Command::new(rest.to_string(), cmd.output.clone());
         (c, true)
     } else {
-        (
-            Command::new(cmd.script.clone(), cmd.output.clone()),
-            false,
-        )
+        (Command::new(cmd.script.clone(), cmd.output.clone()), false)
     }
 }
 
 fn with_sudo(scripts: Vec<String>, had_sudo: bool) -> Vec<String> {
     if had_sudo {
-        scripts
-            .into_iter()
-            .map(|s| format!("sudo {}", s))
-            .collect()
+        scripts.into_iter().map(|s| format!("sudo {}", s)).collect()
     } else {
         scripts
     }
@@ -208,10 +204,7 @@ impl Rule for Sudo {
     }
 
     fn matches(&self, cmd: &Command, _ctx: &Context) -> bool {
-        if !cmd.parts.is_empty()
-            && !cmd.parts.iter().any(|p| p == "&&")
-            && cmd.parts[0] == "sudo"
-        {
+        if !cmd.parts.is_empty() && !cmd.parts.iter().any(|p| p == "&&") && cmd.parts[0] == "sudo" {
             return false;
         }
         let output = cmd.output_lower();
@@ -285,10 +278,7 @@ impl Rule for CdMkdir {
         let (c, had_sudo) = without_sudo(cmd);
         if let Some(rest) = c.script.strip_prefix("cd ") {
             let rest = rest.trim();
-            with_sudo(
-                vec![format!("mkdir -p {} && cd {}", rest, rest)],
-                had_sudo,
-            )
+            with_sudo(vec![format!("mkdir -p {} && cd {}", rest, rest)], had_sudo)
         } else {
             Vec::new()
         }
@@ -483,10 +473,7 @@ impl Rule for AptInvalidOperation {
             return Vec::new();
         };
         if invalid_operation == "uninstall" {
-            return with_sudo(
-                vec![c.script.replacen("uninstall", "remove", 1)],
-                had_sudo,
-            );
+            return with_sudo(vec![c.script.replacen("uninstall", "remove", 1)], had_sudo);
         }
         let operations = apt_operations(c.first());
         let scripts = get_close_matches(
@@ -682,16 +669,204 @@ impl Rule for DockerNotCommand {
         };
         let subcommands = cached_docker_subcommands(&mut cache, &parent);
         let cutoff = if wrong.chars().count() <= 2 { 0.5 } else { 0.6 };
-        let scripts = get_close_matches(
-            &wrong,
-            &subcommands,
-            ctx.settings.num_close_matches,
-            cutoff,
-        )
-        .into_iter()
-        .map(|candidate| replace_argument(&c.script, &wrong, candidate))
-        .collect();
+        let scripts =
+            get_close_matches(&wrong, &subcommands, ctx.settings.num_close_matches, cutoff)
+                .into_iter()
+                .map(|candidate| replace_argument(&c.script, &wrong, candidate))
+                .collect();
         with_sudo(scripts, had_sudo)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// npm_wrong_command
+
+struct NpmWrongCommand;
+
+fn npm_wrong_command(cmd: &Command) -> Option<String> {
+    cmd.parts
+        .iter()
+        .skip(1)
+        .find(|part| !part.starts_with('-'))
+        .cloned()
+}
+
+fn push_command_list(line: &str, out: &mut Vec<String>) {
+    for item in line.split(',') {
+        let item = item.trim();
+        if !item.is_empty() && !out.iter().any(|c| c == item) {
+            out.push(item.to_string());
+        }
+    }
+}
+
+fn npm_commands_from_output(output: &str) -> Vec<String> {
+    let mut commands = Vec::new();
+    let mut in_list = false;
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if !in_list {
+            if trimmed.starts_with("where <command> is one of:") {
+                in_list = true;
+            }
+            continue;
+        }
+        if trimmed.is_empty() {
+            break;
+        }
+        push_command_list(trimmed, &mut commands);
+    }
+    commands
+}
+
+fn npm_suggested_command(output: &str) -> Option<String> {
+    let mut lines = output.lines();
+    while let Some(line) = lines.next() {
+        if line.to_ascii_lowercase().contains("did you mean this?") {
+            for suggestion in lines.by_ref() {
+                let trimmed = suggestion.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let rest = trimmed.strip_prefix("npm ").unwrap_or(trimmed);
+                if let Some(command) = rest.split_whitespace().next() {
+                    return Some(command.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn npm_help_commands() -> Vec<String> {
+    let output = std::process::Command::new("npm")
+        .arg("--help")
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output();
+    let Ok(output) = output else {
+        return Vec::new();
+    };
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut commands = Vec::new();
+    let mut in_list = false;
+    for raw in text.lines() {
+        let line = raw.trim();
+        if !in_list {
+            if line.starts_with("All commands:") {
+                in_list = true;
+            }
+            continue;
+        }
+        if line.is_empty() {
+            if !commands.is_empty() {
+                break;
+            }
+            continue;
+        }
+        push_command_list(line, &mut commands);
+    }
+    commands
+}
+
+impl Rule for NpmWrongCommand {
+    fn name(&self) -> &'static str {
+        "npm_wrong_command"
+    }
+
+    fn matches(&self, cmd: &Command, _ctx: &Context) -> bool {
+        let (c, _) = without_sudo(cmd);
+        if c.first() != "npm" || npm_wrong_command(&c).is_none() {
+            return false;
+        }
+        let out = c.output_lower();
+        out.contains("where <command> is one of:") || out.contains("unknown command")
+    }
+
+    fn corrections(&self, cmd: &Command, _ctx: &Context) -> Vec<String> {
+        let (c, had_sudo) = without_sudo(cmd);
+        let Some(wrong) = npm_wrong_command(&c) else {
+            return Vec::new();
+        };
+        let mut commands = npm_commands_from_output(&c.output);
+        if let Some(suggested) = npm_suggested_command(&c.output) {
+            if !commands.iter().any(|c| c == &suggested) {
+                commands.insert(0, suggested);
+            }
+        }
+        if commands.is_empty() || get_closest(&wrong, &commands).is_none() {
+            for command in npm_help_commands() {
+                if !commands.iter().any(|c| c == &command) {
+                    commands.push(command);
+                }
+            }
+        }
+        let Some(fixed) = get_closest(&wrong, &commands) else {
+            return Vec::new();
+        };
+        let script = replace_argument(&c.script, &wrong, fixed);
+        if script == c.script {
+            return Vec::new();
+        }
+        with_sudo(vec![script], had_sudo)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// pip_unknown_command
+
+struct PipUnknownCommand;
+
+fn find_ascii_case_insensitive(haystack: &str, needle: &str) -> Option<usize> {
+    haystack
+        .as_bytes()
+        .windows(needle.len())
+        .position(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
+}
+
+fn quoted_after(haystack: &str, marker: &str) -> Option<String> {
+    let pos = find_ascii_case_insensitive(haystack, marker)?;
+    let rest = &haystack[pos + marker.len()..];
+    let start = rest.find('"')?;
+    let after = &rest[start + 1..];
+    let end = after.find('"')?;
+    Some(after[..end].to_string())
+}
+
+fn pip_error_commands(output: &str) -> Option<(String, String)> {
+    let lower = output.to_ascii_lowercase();
+    if !(lower.contains("unknown command") && lower.contains("maybe you meant")) {
+        return None;
+    }
+    let broken = quoted_after(output, "unknown command")?;
+    let suggested = quoted_after(output, "maybe you meant")?;
+    Some((broken, suggested))
+}
+
+impl Rule for PipUnknownCommand {
+    fn name(&self) -> &'static str {
+        "pip_unknown_command"
+    }
+
+    fn matches(&self, cmd: &Command, _ctx: &Context) -> bool {
+        let (c, _) = without_sudo(cmd);
+        if !matches!(c.first(), "pip" | "pip2" | "pip3") {
+            return false;
+        }
+        let out = c.output_lower();
+        out.contains("unknown command") && out.contains("maybe you meant")
+    }
+
+    fn corrections(&self, cmd: &Command, _ctx: &Context) -> Vec<String> {
+        let (c, had_sudo) = without_sudo(cmd);
+        let Some((broken, suggested)) = pip_error_commands(&c.output) else {
+            return Vec::new();
+        };
+        let script = replace_argument(&c.script, &broken, &suggested);
+        if script == c.script {
+            return Vec::new();
+        }
+        with_sudo(vec![script], had_sudo)
     }
 }
 
@@ -785,7 +960,10 @@ mod tests {
 
     #[test]
     fn replace_argument_handles_start_middle_and_parentheses() {
-        assert_eq!(replace_argument("git push", "push", "push -u"), "git push -u");
+        assert_eq!(
+            replace_argument("git push", "push", "push -u"),
+            "git push -u"
+        );
         assert_eq!(
             replace_argument("docker image lss foo", "lss", "ls"),
             "docker image ls foo"
@@ -844,8 +1022,55 @@ mod tests {
             &ctx
         ));
         assert!(DockerNotCommand.matches(
-            &cmd("docker image lss", "docker: unknown command: docker image lss"),
+            &cmd(
+                "docker image lss",
+                "docker: unknown command: docker image lss"
+            ),
             &ctx
         ));
+    }
+
+    #[test]
+    fn npm_wrong_command_rule() {
+        let ctx = test_ctx();
+        let old_output = "npm <command>\n\nwhere <command> is one of:\n    access, adduser, audit, install, uninstall, update\n\nnpm@6.14.0 /usr/lib/node_modules/npm";
+        let c = cmd("npm instal", old_output);
+        assert!(NpmWrongCommand.matches(&c, &ctx));
+        assert_eq!(NpmWrongCommand.corrections(&c, &ctx), vec!["npm install"]);
+
+        let modern_output = "Unknown command: \"instalx\"\n\n\nDid you mean this?\n  npm install # Install a package\nTo see a list of supported npm commands, run:\n  npm help";
+        let c = cmd("npm instalx foo", modern_output);
+        assert!(NpmWrongCommand.matches(&c, &ctx));
+        assert_eq!(
+            NpmWrongCommand.corrections(&c, &ctx),
+            vec!["npm install foo"]
+        );
+
+        let c = cmd("sudo npm instalx", modern_output);
+        assert_eq!(
+            NpmWrongCommand.corrections(&c, &ctx),
+            vec!["sudo npm install"]
+        );
+        assert!(!NpmWrongCommand.matches(&cmd("npm install", "up to date"), &ctx));
+    }
+
+    #[test]
+    fn pip_unknown_command_rule() {
+        let ctx = test_ctx();
+        let output = "ERROR: unknown command \"instal\" - maybe you meant \"install\"";
+        let c = cmd("pip instal foo", output);
+        assert!(PipUnknownCommand.matches(&c, &ctx));
+        assert_eq!(
+            PipUnknownCommand.corrections(&c, &ctx),
+            vec!["pip install foo"]
+        );
+
+        let c = cmd("sudo pip3 instal", output);
+        assert!(PipUnknownCommand.matches(&c, &ctx));
+        assert_eq!(
+            PipUnknownCommand.corrections(&c, &ctx),
+            vec!["sudo pip3 install"]
+        );
+        assert!(!PipUnknownCommand.matches(&cmd("pip install", "ok"), &ctx));
     }
 }

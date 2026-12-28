@@ -20,7 +20,7 @@ pub fn current_shell() -> String {
 pub fn alias_function(exe: &str, alias: &str, alter_history: bool) -> String {
     let shell = current_shell();
     let alter = if alter_history {
-        format!("history -s $TF_CMD;")
+        "history -s $TF_CMD;".to_string()
     } else {
         String::new()
     };

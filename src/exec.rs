@@ -182,7 +182,9 @@ pub fn get_close_matches<'a>(
 }
 
 pub fn get_closest<'a>(word: &str, possibilities: &'a [String]) -> Option<&'a String> {
-    get_close_matches(word, possibilities, 1, 0.6).into_iter().next()
+    get_close_matches(word, possibilities, 1, 0.6)
+        .into_iter()
+        .next()
 }
 
 pub fn get_output(script: &str, expanded: &str, ctx: &Context) -> String {
@@ -191,7 +193,7 @@ pub fn get_output(script: &str, expanded: &str, ctx: &Context) -> String {
         .into_iter()
         .next()
         .unwrap_or_default();
-    let is_slow = ctx.settings.slow_commands.iter().any(|c| *c == first);
+    let is_slow = ctx.settings.slow_commands.contains(&first);
     let wait = if is_slow {
         ctx.settings.wait_slow_command
     } else {

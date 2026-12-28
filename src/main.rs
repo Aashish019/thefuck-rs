@@ -30,11 +30,7 @@ impl Drop for TtyGuard {
 
 fn select_confirmed(corrections: &[Correction]) -> Option<String> {
     let mut index = 0usize;
-    let Ok(mut tty) = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open("/dev/tty")
-    else {
+    let Ok(mut tty) = OpenOptions::new().read(true).write(true).open("/dev/tty") else {
         // No controlling terminal: behave like non-interactive confirmation.
         return Some(corrections[0].script.clone());
     };
@@ -262,7 +258,10 @@ fn main() {
             .ok()
             .and_then(|p| p.to_str().map(|s| s.to_string()))
             .unwrap_or_else(|| "thefuck-rs".to_string());
-        print!("{}", shell::alias_function(&exe, &alias_name, settings.alter_history));
+        print!(
+            "{}",
+            shell::alias_function(&exe, &alias_name, settings.alter_history)
+        );
         return;
     }
 

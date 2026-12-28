@@ -260,11 +260,7 @@ fn parse_assignment(line: &str) -> Option<(String, String)> {
     }
     let (name, value) = trimmed.split_once('=')?;
     let name = name.trim();
-    if !name
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '_')
-        || name.is_empty()
-    {
+    if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') || name.is_empty() {
         return None;
     }
     Some((name.to_string(), value.trim().to_string()))
@@ -369,7 +365,9 @@ fn parse_value(raw: &str) -> Value {
         let mut pairs = Vec::new();
         for part in split_top_level(inner, ',') {
             if let Some((k, v)) = split_top_level_once(&part, ':') {
-                let key = parse_value(&k).string().unwrap_or_else(|| k.trim().to_string());
+                let key = parse_value(&k)
+                    .string()
+                    .unwrap_or_else(|| k.trim().to_string());
                 pairs.push((key, v.trim().to_string()));
             }
         }
