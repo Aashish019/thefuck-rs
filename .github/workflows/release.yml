@@ -21,6 +21,9 @@ jobs:
       - name: Build
         run: cargo build --release --locked
 
+      - name: Integration tests
+        run: ./tests/integration.sh
+
       - name: Package
         run: |
           set -euo pipefail

@@ -151,6 +151,36 @@ else
   fail=$((fail + 1))
 fi
 
+# no_colors disables ANSI styling in the displayed suggestion.
+printf "no_colors = True\n" >"$TMP/cfg/thefuck/settings.py"
+out=$(env XDG_CONFIG_HOME="$TMP/cfg" TF_SHELL=bash TF_ALIAS=fuck \
+      "$BIN" -y --force-command "gti status" 2>"$TMP/err")
+if [[ "$out" == "git status" ]] && [[ "$(cat "$TMP/err")" != *$'\x1b'* ]]; then
+  echo "PASS: no_colors"
+  pass=$((pass + 1))
+else
+  echo "FAIL: no_colors out=$out err=$(cat -v "$TMP/err")"
+  fail=$((fail + 1))
+fi
+
+# Multi-line settings and variable concatenation.
+cat >"$TMP/cfg/thefuck/settings.py" <<'PY'
+base_rules = [
+    'sudo',
+    'no_command',
+]
+rules = base_rules
+PY
+out=$(env XDG_CONFIG_HOME="$TMP/cfg" TF_SHELL=bash TF_ALIAS=fuck \
+      "$BIN" -y --force-command "gti status" 2>/dev/null)
+if [[ "$out" == "git status" ]]; then
+  echo "PASS: multi-line settings with variables"
+  pass=$((pass + 1))
+else
+  echo "FAIL: multi-line settings got: $out"
+  fail=$((fail + 1))
+fi
+
 # wait_command timeout.
 printf "wait_command = 1\n" >"$TMP/cfg/thefuck/settings.py"
 start=$(date +%s%N)

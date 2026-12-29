@@ -28,7 +28,7 @@ impl Drop for TtyGuard {
     }
 }
 
-fn select_confirmed(corrections: &[Correction]) -> Option<String> {
+fn select_confirmed(corrections: &[Correction], no_colors: bool) -> Option<String> {
     let mut index = 0usize;
     let Ok(mut tty) = OpenOptions::new().read(true).write(true).open("/dev/tty") else {
         // No controlling terminal: behave like non-interactive confirmation.
@@ -59,11 +59,15 @@ fn select_confirmed(corrections: &[Correction]) -> Option<String> {
 
     let draw = |tty: &mut std::fs::File, idx: usize| {
         let script = &corrections[idx].script;
-        let _ = write!(
-            tty,
-            "\r\x1b[K\x1b[1m{}\x1b[0m [enter/\u{2191}/\u{2193}/ctrl+c]",
-            script
-        );
+        if no_colors {
+            let _ = write!(tty, "\r\x1b[K{} [enter/\u{2191}/\u{2193}/ctrl+c]", script);
+        } else {
+            let _ = write!(
+                tty,
+                "\r\x1b[K\x1b[1m{}\x1b[0m [enter/\u{2191}/\u{2193}/ctrl+c]",
+                script
+            );
+        }
         let _ = tty.flush();
     };
 
@@ -317,9 +321,13 @@ fn main() {
     }
 
     let selected = if ctx.settings.require_confirmation && !args.yes {
-        select_confirmed(&corrections)
+        select_confirmed(&corrections, ctx.settings.no_colors)
     } else {
-        eprintln!("\x1b[1m{}\x1b[0m", corrections[0].script);
+        if ctx.settings.no_colors {
+            eprintln!("{}", corrections[0].script);
+        } else {
+            eprintln!("\x1b[1m{}\x1b[0m", corrections[0].script);
+        }
         Some(corrections[0].script.clone())
     };
 

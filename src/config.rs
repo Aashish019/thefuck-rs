@@ -61,15 +61,25 @@ impl Settings {
         let mut s = Settings::default();
         if let Some(path) = settings_path() {
             if let Ok(text) = fs::read_to_string(&path) {
-                for line in text.lines() {
-                    if let Some((key, value)) = parse_assignment(line) {
-                        s.apply(&key, &value);
-                    }
-                }
+                s.apply_source(&text);
             }
         }
         s.apply_env();
         s
+    }
+
+    fn apply_source(&mut self, text: &str) {
+        let mut vars: HashMap<String, String> = HashMap::new();
+        for line in logical_lines(text) {
+            let Some((key, value)) = parse_assignment(&line) else {
+                continue;
+            };
+            if is_setting_key(&key) {
+                self.apply_with_vars(&key, &value, &vars);
+            } else {
+                vars.insert(key, value);
+            }
+        }
     }
 
     fn apply_env(&mut self) {
@@ -142,8 +152,13 @@ impl Settings {
         }
     }
 
+    #[cfg(test)]
     fn apply(&mut self, key: &str, raw: &str) {
-        let v = parse_value(raw);
+        self.apply_with_vars(key, raw, &HashMap::new());
+    }
+
+    fn apply_with_vars(&mut self, key: &str, raw: &str, vars: &HashMap<String, String>) {
+        let v = eval_expr(raw, vars, 0);
         match key {
             "rules" => {
                 self.rules = Some(v.list().unwrap_or_default());
@@ -250,6 +265,157 @@ fn split_colon(s: &str) -> Vec<String> {
         .filter(|p| !p.is_empty())
         .map(|p| p.to_string())
         .collect()
+}
+
+fn is_setting_key(key: &str) -> bool {
+    matches!(
+        key,
+        "rules"
+            | "exclude_rules"
+            | "wait_command"
+            | "require_confirmation"
+            | "no_colors"
+            | "debug"
+            | "priority"
+            | "history_limit"
+            | "alter_history"
+            | "wait_slow_command"
+            | "slow_commands"
+            | "repeat"
+            | "instant_mode"
+            | "num_close_matches"
+            | "env"
+            | "excluded_search_path_prefixes"
+    )
+}
+
+/// Joins physical lines into logical statements: bracketed expressions may
+/// span multiple lines, `#` comments are removed outside strings, and a
+/// trailing backslash continues a line.
+fn logical_lines(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    let mut depth = 0i32;
+    let mut escaped = false;
+    let mut comment = false;
+    for ch in text.chars() {
+        if comment {
+            if ch == '\n' {
+                comment = false;
+                if quote.is_none() && depth <= 0 {
+                    flush_logical(&mut out, &mut cur);
+                } else {
+                    cur.push(' ');
+                }
+            }
+            continue;
+        }
+        if escaped {
+            if ch == '\n' {
+                // explicit line continuation outside a string
+            } else {
+                cur.push(ch);
+            }
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' && quote.is_none() {
+            escaped = true;
+            continue;
+        }
+        if ch == '\\' && quote.is_some() {
+            cur.push(ch);
+            escaped = true;
+            continue;
+        }
+        match quote {
+            Some(q) => {
+                if ch == q {
+                    quote = None;
+                    cur.push(ch);
+                } else if ch == '\n' {
+                    cur.push(' ');
+                } else {
+                    cur.push(ch);
+                }
+            }
+            None => match ch {
+                '#' => comment = true,
+                '\'' | '"' => {
+                    quote = Some(ch);
+                    cur.push(ch);
+                }
+                '[' | '{' | '(' => {
+                    depth += 1;
+                    cur.push(ch);
+                }
+                ']' | '}' | ')' => {
+                    depth -= 1;
+                    cur.push(ch);
+                }
+                '\n' => {
+                    if depth > 0 {
+                        cur.push(' ');
+                    } else {
+                        flush_logical(&mut out, &mut cur);
+                    }
+                }
+                c => cur.push(c),
+            },
+        }
+    }
+    flush_logical(&mut out, &mut cur);
+    out
+}
+
+fn flush_logical(out: &mut Vec<String>, cur: &mut String) {
+    let trimmed = cur.trim();
+    if !trimmed.is_empty() {
+        out.push(trimmed.to_string());
+    }
+    cur.clear();
+}
+
+fn is_identifier(s: &str) -> bool {
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(c) if c.is_ascii_alphabetic() || c == '_' => {}
+        _ => return false,
+    }
+    chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Evaluates a literal or a simple expression built from literals, variable
+/// names, and top-level `+` concatenation. Anything else becomes `Other`.
+fn eval_expr(raw: &str, vars: &HashMap<String, String>, depth: usize) -> Value {
+    if depth > 16 {
+        return Value::Other;
+    }
+    let parts = split_top_level(raw, '+');
+    if parts.len() > 1 {
+        let mut combined: Option<Value> = None;
+        for part in &parts {
+            let val = eval_expr(part, vars, depth + 1);
+            combined = match (combined, val) {
+                (None, v) => Some(v),
+                (Some(Value::List(mut a)), Value::List(b)) => {
+                    a.extend(b);
+                    Some(Value::List(a))
+                }
+                (Some(Value::Str(a)), Value::Str(b)) => Some(Value::Str(a + &b)),
+                _ => return Value::Other,
+            };
+        }
+        return combined.unwrap_or(Value::Other);
+    }
+    let s = raw.trim();
+    if is_identifier(s) {
+        if let Some(value) = vars.get(s) {
+            return eval_expr(value, vars, depth + 1);
+        }
+    }
+    parse_value(s)
 }
 
 fn parse_assignment(line: &str) -> Option<(String, String)> {
@@ -555,5 +721,63 @@ mod tests {
         s.apply("excluded_search_path_prefixes", "['/mnt', '/media']");
         assert!(!s.include_path("/mnt/c"));
         assert!(s.include_path("/usr/bin"));
+    }
+
+    #[test]
+    fn logical_lines_join_brackets_and_strip_comments() {
+        let text = "# comment\nrules = [\n  'sudo',  # inline\n  'no_command',\n]\nwait_command = 5 # tail\nname = 'a # b'\n";
+        let lines = logical_lines(text);
+        assert_eq!(
+            lines,
+            vec![
+                "rules = [   'sudo',     'no_command', ]",
+                "wait_command = 5",
+                "name = 'a # b'"
+            ]
+        );
+    }
+
+    #[test]
+    fn apply_source_supports_multiline_vars_and_concatenation() {
+        let text = "\
+base = ['sudo', 'no_command']
+extra = [
+    'cd_parent',
+    'mkdir_p',
+]
+rules = base + extra
+wait_command = 7
+require_confirmation = False
+no_colors = True
+";
+        let mut s = Settings::default();
+        s.apply_source(text);
+        assert_eq!(
+            s.rules,
+            Some(vec![
+                "sudo".to_string(),
+                "no_command".to_string(),
+                "cd_parent".to_string(),
+                "mkdir_p".to_string()
+            ])
+        );
+        assert_eq!(s.wait_command, 7);
+        assert!(!s.require_confirmation);
+        assert!(s.no_colors);
+    }
+
+    #[test]
+    fn eval_expr_handles_variables_and_unsupported_expressions() {
+        let mut vars = HashMap::new();
+        vars.insert("a".to_string(), "['x']".to_string());
+        vars.insert("b".to_string(), "a + ['y']".to_string());
+        assert_eq!(
+            eval_expr("b", &vars, 0).list().unwrap(),
+            vec!["x".to_string(), "y".to_string()]
+        );
+        assert!(eval_expr("os.path.join('a', 'b')", &vars, 0)
+            .list()
+            .is_none());
+        assert!(matches!(eval_expr("a", &vars, 20), Value::Other));
     }
 }

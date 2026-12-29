@@ -66,7 +66,13 @@ settings) and the same `THEFUCK_*` environment variables. Example:
 
 ```python
 # ~/.config/thefuck/settings.py
-rules = ['sudo', 'no_command', 'apt_invalid_operation', 'docker_not_command']
+base_rules = [
+    'sudo',
+    'no_command',
+    'apt_invalid_operation',
+    'docker_not_command',
+]
+rules = base_rules
 require_confirmation = True
 wait_command = 3
 
@@ -74,16 +80,22 @@ wait_command = 3
 excluded_search_path_prefixes = ['/mnt']
 ```
 
+The parser handles single- and multi-line literals (lists, dicts, strings,
+numbers, booleans), `#` comments, simple `name = ...` variables, and top-level
+`+` concatenation. Arbitrary Python expressions are not evaluated.
+
 Supported settings include `rules`, `exclude_rules`, `priority`, `wait_command`,
 `wait_slow_command`, `slow_commands`, `require_confirmation`, `no_colors`,
-`debug`, `history_limit`, `alter_history`, `repeat`, `instant_mode`,
-`num_close_matches`, `env`, and `excluded_search_path_prefixes`.
+`debug`, `history_limit`, `alter_history`, `repeat`, `num_close_matches`,
+`env`, and `excluded_search_path_prefixes`. `instant_mode` is accepted for
+compatibility but currently a no-op.
 
 ## Status
 
 Implemented:
 
-- Drop-in `fuck` shell function for bash/zsh (`--alias [name]`)
+- Drop-in `fuck` shell function for bash (`--alias [name]`); zsh uses the same
+  generated function but is not covered by the CI test suite
 - Reads the same `~/.config/thefuck/settings.py` (common subset of settings)
   and the same `THEFUCK_*` environment variables
 - Same placeholder/`TF_HISTORY`/`TF_SHELL_ALIASES` wrapper protocol
