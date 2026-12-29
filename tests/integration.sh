@@ -225,6 +225,28 @@ else
   fail=$((fail + 1))
 fi
 
+# Options passed through the generated shell function must be displayed,
+# not eval'd as shell code.
+help_out=$(XDG_CONFIG_HOME="$TMP/empty" TF_SHELL=bash bash -c \
+  'eval "$("$1" --alias)"; fuck --help' _ "$BIN" 2>&1)
+if [[ "$help_out" == *"USAGE:"* && "$help_out" != *"command not found"* ]]; then
+  echo "PASS: fuck --help via alias function"
+  pass=$((pass + 1))
+else
+  echo "FAIL: fuck --help via alias function got: $help_out"
+  fail=$((fail + 1))
+fi
+
+ver_out=$(XDG_CONFIG_HOME="$TMP/empty" TF_SHELL=bash bash -c \
+  'eval "$("$1" --alias)"; fuck --version' _ "$BIN" 2>&1)
+if [[ "$ver_out" == *"The Fuck 3.32"* && "$ver_out" != *"not found"* ]]; then
+  echo "PASS: fuck --version via alias function"
+  pass=$((pass + 1))
+else
+  echo "FAIL: fuck --version via alias function got: $ver_out"
+  fail=$((fail + 1))
+fi
+
 # --- interactive selector via pseudo-tty ----------------------------------
 
 if command -v script >/dev/null 2>&1; then

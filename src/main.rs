@@ -148,6 +148,10 @@ struct Args {
     repeat: bool,
     force_command: Option<String>,
     command: Vec<String>,
+    /// True when invoked through the generated shell function, which captures
+    /// stdout and `eval`s it. Human-readable output (help/version/alias) must
+    /// go to stderr in that case so it is displayed instead of executed.
+    via_alias_function: bool,
 }
 
 fn parse_args(raw: Vec<String>) -> Args {
@@ -160,17 +164,16 @@ fn parse_args(raw: Vec<String>) -> Args {
         repeat: false,
         force_command: None,
         command: Vec::new(),
+        via_alias_function: false,
     };
-    let mut has_placeholder = false;
     let mut items: Vec<String> = Vec::new();
     for arg in raw {
         if arg == PLACEHOLDER {
-            has_placeholder = true;
+            args.via_alias_function = true;
             continue;
         }
         items.push(arg);
     }
-    let _ = has_placeholder;
     // If the first remaining item is not an option, it's a forced command.
     let mut i = 0usize;
     let mut after_separator = false;
@@ -226,21 +229,29 @@ fn main() {
     let args = parse_args(raw);
 
     if args.version {
-        println!(
+        let msg = format!(
             "The Fuck 3.32-rs using Rust {} and {}",
             env!("CARGO_PKG_VERSION"),
             shell::current_shell()
         );
+        if args.via_alias_function {
+            eprintln!("{msg}");
+        } else {
+            println!("{msg}");
+        }
         return;
     }
     if args.help {
-        println!(
-            "thefuck-rs - native Rust port of thefuck\n\n\
+        let msg = "thefuck-rs - native Rust port of thefuck\n\n\
              USAGE:\n  thefuck-rs [--alias [NAME]]\n  thefuck-rs [OPTIONS] [COMMAND...]\n\n\
              OPTIONS:\n  -a, --alias [NAME]   print shell alias function\n  -v, --version        show version\n  \
              -y, --yes            run without confirmation\n  -d, --debug          print debug info\n  \
-             -r, --repeat         repeat on failure\n  -h, --help           show help"
-        );
+             -r, --repeat         repeat on failure\n  -h, --help           show help";
+        if args.via_alias_function {
+            eprintln!("{msg}");
+        } else {
+            println!("{msg}");
+        }
         return;
     }
     if let Some(alias_opt) = args.alias {
@@ -258,10 +269,14 @@ fn main() {
             .ok()
             .and_then(|p| p.to_str().map(|s| s.to_string()))
             .unwrap_or_else(|| "thefuck-rs".to_string());
-        print!(
-            "{}",
-            shell::alias_function(&exe, &alias_name, settings.alter_history)
-        );
+        let alias_src = shell::alias_function(&exe, &alias_name, settings.alter_history);
+        if args.via_alias_function {
+            // Invoked as `fuck --alias ...` through the function: print it for
+            // display instead of letting the shell `eval` it.
+            eprint!("{alias_src}");
+        } else {
+            print!("{alias_src}");
+        }
         return;
     }
 
@@ -324,5 +339,31 @@ fn main() {
         }
     } else {
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn placeholder_marks_alias_function_invocation() {
+        let via_fn = parse_args(vec![PLACEHOLDER.to_string(), "--help".to_string()]);
+        assert!(via_fn.via_alias_function);
+        assert!(via_fn.help);
+
+        let direct = parse_args(vec!["--help".to_string()]);
+        assert!(!direct.via_alias_function);
+        assert!(direct.help);
+
+        let cmd = parse_args(vec![
+            PLACEHOLDER.to_string(),
+            "-y".to_string(),
+            "git".to_string(),
+            "status".to_string(),
+        ]);
+        assert!(cmd.via_alias_function);
+        assert!(cmd.yes);
+        assert_eq!(cmd.command, vec!["git", "status"]);
     }
 }
